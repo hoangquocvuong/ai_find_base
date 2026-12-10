@@ -16,7 +16,7 @@ class IosSearchScreen extends StatefulWidget {
 
 class _IosSearchScreenState extends State<IosSearchScreen> {
   static const _configuredOrigin =
-      String.fromEnvironment('BASECOC_IOS_SEARCH_ORIGIN', defaultValue: 'https://search.basecoc.net');
+      String.fromEnvironment('BASECOC_IOS_SEARCH_ORIGIN', defaultValue: 'https://ios-sandbox.basecoc.net');
   static final _home = _searchHome();
 
   static Uri _searchHome() {
