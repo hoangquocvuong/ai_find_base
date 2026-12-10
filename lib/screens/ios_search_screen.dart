@@ -15,7 +15,19 @@ class IosSearchScreen extends StatefulWidget {
 }
 
 class _IosSearchScreenState extends State<IosSearchScreen> {
-  static final _home = Uri.https('search.basecoc.net', '/');
+  static const _configuredOrigin =
+      String.fromEnvironment('BASECOC_IOS_SEARCH_ORIGIN', defaultValue: 'https://search.basecoc.net');
+  static final _home = _searchHome();
+
+  static Uri _searchHome() {
+    final uri = Uri.parse(_configuredOrigin);
+    if (uri.scheme != 'https' || !uri.host.endsWith('.basecoc.net') ||
+        uri.userInfo.isNotEmpty || uri.hasPort || uri.hasQuery || uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw StateError('Invalid BASECOC Search origin');
+    }
+    return uri.replace(path: '/');
+  }
   static const _clientId = String.fromEnvironment('BASECOC_IOS_GOOGLE_CLIENT_ID');
   static const _serverId = String.fromEnvironment('BASECOC_GOOGLE_SERVER_CLIENT_ID');
   static const _store = MethodChannel('basecoc/storekit');
@@ -113,7 +125,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
     }
     if (!mounted || !_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
     await _web.runJavaScript('''
-      if (location.origin === 'https://search.basecoc.net' && location.pathname === '/') {
+      if (location.origin === ${jsonEncode(_home.origin)} && location.pathname === '/') {
         window.basecocStoreKitResult?.($id, $success, ${jsonEncode(value)});
       }
     ''');
@@ -162,7 +174,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
   Future<void> _rewardStatus(String status) async {
     if (!mounted || !_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
     await _web.runJavaScript('''
-      if (location.origin === 'https://search.basecoc.net' && location.pathname === '/') {
+      if (location.origin === ${jsonEncode(_home.origin)} && location.pathname === '/') {
         window.basecocNativeEvent?.(${jsonEncode({'type': 'reward', 'status': status})});
       }
     ''');
@@ -239,7 +251,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
       if (token == null) throw StateError('Missing ID token');
       if (!mounted || !_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
       await _web.runJavaScript('''
-        if (location.origin === 'https://search.basecoc.net' && location.pathname === '/') {
+        if (location.origin === ${jsonEncode(_home.origin)} && location.pathname === '/') {
           window.basecocIOSCompleteSignIn?.(${jsonEncode(token)});
         }
       ''');
