@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -19,6 +20,9 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
   static const _serverId = String.fromEnvironment('BASECOC_GOOGLE_SERVER_CLIENT_ID');
   static const _store = MethodChannel('basecoc/storekit');
   late final WebViewController _web;
+  static const _rewardUnit = String.fromEnvironment('BASECOC_IOS_REWARDED_AD_UNIT');
+  bool _rewardBusy = false;
+
   Future<void>? _googleSetup;
   bool _signingIn = false;
   bool _failed = false;
@@ -40,6 +44,10 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
       await _web.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 BasecocIOS/1');
       await _web.addJavaScriptChannel('BasecocIOS', onMessageReceived: (message) {
         if (message.message == 'login') _signIn();
+        if (message.message.startsWith('reward:')) {
+          _showReward(message.message.substring('reward:'.length));
+        }
+
         if (message.message.startsWith('storekit:') && message.message.length < 4096) {
           _storeKit(message.message);
         }
@@ -102,6 +110,70 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
         window.basecocStoreKitResult?.($id, $success, ${jsonEncode(value)});
       }
     ''');
+  }
+
+  Future<void> _rewardStatus(String status) async {
+    if (!mounted || !_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
+    await _web.runJavaScript('''
+      if (location.origin === 'https://search.basecoc.net' && location.pathname === '/') {
+        window.basecocNativeEvent?.(${jsonEncode({'type': 'reward', 'status': status})});
+      }
+    ''');
+  }
+
+  Future<void> _showReward(String challenge) async {
+    if (_rewardBusy || !RegExp(r'^[a-f0-9]{64}$').hasMatch(challenge)) return;
+    if (_rewardUnit.isEmpty) {
+      await _rewardStatus('unavailable');
+      return;
+    }
+    _rewardBusy = true;
+    try {
+      await MobileAds.instance.initialize();
+      await RewardedAd.load(
+        adUnitId: _rewardUnit,
+        request: const AdRequest(),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(
+          onAdLoaded: (ad) async {
+            if (!mounted) {
+              ad.dispose();
+              _rewardBusy = false;
+              return;
+            }
+            var earned = false;
+            ad.fullScreenContentCallback = FullScreenContentCallback(
+              onAdDismissedFullScreenContent: (ad) {
+                ad.dispose();
+                _rewardBusy = false;
+                _rewardStatus(earned ? 'earned' : 'closed');
+              },
+              onAdFailedToShowFullScreenContent: (ad, _) {
+                ad.dispose();
+                _rewardBusy = false;
+                _rewardStatus('unavailable');
+              },
+            );
+            try {
+              await ad.setServerSideOptions(
+                ServerSideVerificationOptions(customData: challenge),
+              );
+              await ad.show(onUserEarnedReward: (_, __) => earned = true);
+            } catch (_) {
+              ad.dispose();
+              _rewardBusy = false;
+              await _rewardStatus('unavailable');
+            }
+          },
+          onAdFailedToLoad: (_) {
+            _rewardBusy = false;
+            _rewardStatus('unavailable');
+          },
+        ),
+      );
+    } catch (_) {
+      _rewardBusy = false;
+      await _rewardStatus('unavailable');
+    }
   }
 
   Future<void> _signIn() async {
