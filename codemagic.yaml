@@ -1,0 +1,22 @@
+workflows:
+  ios-compile:
+    name: AI Base Finder iOS - Compile check
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Resolve Flutter dependencies
+        script: |
+          set -e
+          flutter --version
+          flutter pub get
+      - name: Build iOS release without signing
+        script: |
+          set -e
+          flutter build ios --release --no-codesign
+    artifacts:
+      - build/ios/iphoneos/*.app
+      - /tmp/xcodebuild_logs/*.log

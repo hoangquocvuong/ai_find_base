@@ -1,0 +1,122 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+class IosSearchScreen extends StatefulWidget {
+  const IosSearchScreen({super.key});
+
+  @override
+  State<IosSearchScreen> createState() => _IosSearchScreenState();
+}
+
+class _IosSearchScreenState extends State<IosSearchScreen> {
+  static final _home = Uri.https('search.basecoc.net', '/');
+  static const _clientId = String.fromEnvironment('BASECOC_IOS_GOOGLE_CLIENT_ID');
+  static const _serverId = String.fromEnvironment('BASECOC_GOOGLE_SERVER_CLIENT_ID');
+  late final WebViewController _web;
+  Future<void>? _googleSetup;
+  bool _signingIn = false;
+  bool _failed = false;
+
+  bool _isHome(Uri? uri) =>
+      uri != null && uri.originOrNull == _home.origin &&
+      uri.userInfo.isEmpty && uri.path == '/';
+
+  @override
+  void initState() {
+    super.initState();
+    _web = WebViewController();
+    _start();
+  }
+
+  Future<void> _start() async {
+    try {
+      await _web.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await _web.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 BasecocIOS/1');
+      await _web.addJavaScriptChannel('BasecocIOS', onMessageReceived: (message) {
+        if (message.message == 'login') _signIn();
+      });
+      await _web.setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (request) async {
+          final uri = Uri.tryParse(request.url);
+          if (_isHome(uri)) return NavigationDecision.navigate;
+          if (request.isMainFrame && uri != null && uri.userInfo.isEmpty &&
+              ((uri.scheme == 'clashofclans' && uri.host == 'openlayout') ||
+               (uri.scheme == 'https' && uri.host == 'link.clashofclans.com'))) {
+            try {
+              if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+                _notify('Could not open the layout link.');
+              }
+            } catch (_) {
+              _notify('Could not open the layout link.');
+            }
+          }
+          return NavigationDecision.prevent;
+        },
+        onWebResourceError: (error) {
+          if (mounted && error.isForMainFrame == true) {
+            setState(() => _failed = true);
+          }
+        },
+      ));
+      await _web.loadRequest(_home);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  void _notify(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _signIn() async {
+    if (_signingIn || !mounted) return;
+    if (_clientId.isEmpty || _serverId.isEmpty) {
+      _notify('Google sign-in is unavailable in this build.');
+      return;
+    }
+    _signingIn = true;
+    try {
+      if (!_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
+      final google = GoogleSignIn.instance;
+      await (_googleSetup ??= google.initialize(clientId: _clientId, serverClientId: _serverId));
+      final account = await google.authenticate();
+      final token = account.authentication.idToken;
+      if (token == null) throw StateError('Missing ID token');
+      if (!mounted || !_isHome(Uri.tryParse(await _web.currentUrl() ?? ''))) return;
+      await _web.runJavaScript('''
+        if (location.origin === 'https://search.basecoc.net' && location.pathname === '/') {
+          window.basecocIOSCompleteSignIn?.(${jsonEncode(token)});
+        }
+      ''');
+    } catch (_) {
+      _notify('Google sign-in could not complete. Please try again.');
+    } finally {
+      _signingIn = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: _failed
+            ? Center(child: TextButton(
+                onPressed: () {
+                  setState(() => _failed = false);
+                  _web.loadRequest(_home);
+                },
+                child: const Text('Could not load AI Base Finder. Try again.'),
+              ))
+            : WebViewWidget(controller: _web),
+      ),
+    );
+  }
+}
+
+extension on Uri {
+  String? get originOrNull => scheme == 'https' && hasAuthority ? origin : null;
+}

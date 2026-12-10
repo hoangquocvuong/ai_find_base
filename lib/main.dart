@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'screens/home_screen.dart';
+import 'screens/ios_search_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MobileAds.instance.initialize();
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await MobileAds.instance.initialize();
+  }
 
   runApp(const AIFindBaseApp());
 }
@@ -19,7 +23,9 @@ class AIFindBaseApp extends StatelessWidget {
       title: 'AI Find Base',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
-      home: const HomeScreen(),
+      home: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? const IosSearchScreen()
+          : const HomeScreen(),
     );
   }
 }
