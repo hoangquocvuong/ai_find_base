@@ -256,14 +256,17 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
     return Scaffold(
       bottomNavigationBar: _failed || banner == null
           ? null
-          : SafeArea(
-              top: false,
-              child: Center(
-                heightFactor: 1,
-                child: SizedBox(
-                  width: banner.size.width.toDouble(),
-                  height: banner.size.height.toDouble(),
-                  child: AdWidget(ad: banner),
+          : ColoredBox(
+              color: Colors.white,
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  heightFactor: 1,
+                  child: SizedBox(
+                    width: banner.size.width.toDouble(),
+                    height: banner.size.height.toDouble(),
+                    child: AdWidget(ad: banner),
+                  ),
                 ),
               ),
             ),
