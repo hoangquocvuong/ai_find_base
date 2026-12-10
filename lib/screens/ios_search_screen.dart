@@ -22,6 +22,10 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
   late final WebViewController _web;
   static const _rewardUnit = String.fromEnvironment('BASECOC_IOS_REWARDED_AD_UNIT');
   bool _rewardBusy = false;
+  static const _bannerUnit = String.fromEnvironment('BASECOC_IOS_BANNER_AD_UNIT');
+  BannerAd? _banner;
+  bool _bannerLoading = false;
+
 
   Future<void>? _googleSetup;
   bool _signingIn = false;
@@ -69,6 +73,9 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
           }
           return NavigationDecision.prevent;
         },
+        onPageFinished: (url) {
+          if (_isHome(Uri.tryParse(url))) _loadBanner();
+        },
         onWebResourceError: (error) {
           if (mounted && error.isForMainFrame == true) {
             setState(() => _failed = true);
@@ -110,6 +117,46 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
         window.basecocStoreKitResult?.($id, $success, ${jsonEncode(value)});
       }
     ''');
+  }
+
+  Future<void> _loadBanner() async {
+    if (_bannerUnit.isEmpty || _bannerLoading || _banner != null || !mounted) return;
+    _bannerLoading = true;
+    BannerAd? pending;
+    try {
+      await MobileAds.instance.initialize();
+      if (!mounted) return;
+      final ad = BannerAd(
+        adUnitId: _bannerUnit,
+        size: AdSize.banner,
+        request: const AdRequest(),
+        listener: BannerAdListener(
+          onAdLoaded: (ad) {
+            _bannerLoading = false;
+            if (!mounted) {
+              ad.dispose();
+              return;
+            }
+            setState(() => _banner = ad as BannerAd);
+          },
+          onAdFailedToLoad: (ad, _) {
+            _bannerLoading = false;
+            ad.dispose();
+          },
+        ),
+      );
+      pending = ad;
+      await ad.load();
+    } catch (_) {
+      _bannerLoading = false;
+      pending?.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    _banner?.dispose();
+    super.dispose();
   }
 
   Future<void> _rewardStatus(String status) async {
@@ -205,7 +252,21 @@ class _IosSearchScreenState extends State<IosSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final banner = _banner;
     return Scaffold(
+      bottomNavigationBar: _failed || banner == null
+          ? null
+          : SafeArea(
+              top: false,
+              child: Center(
+                heightFactor: 1,
+                child: SizedBox(
+                  width: banner.size.width.toDouble(),
+                  height: banner.size.height.toDouble(),
+                  child: AdWidget(ad: banner),
+                ),
+              ),
+            ),
       body: SafeArea(
         child: _failed
             ? Center(child: TextButton(
