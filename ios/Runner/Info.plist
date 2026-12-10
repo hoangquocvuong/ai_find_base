@@ -54,16 +54,24 @@
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
 	<key>UISupportedInterfaceOrientations~ipad</key>
-    <array>
-    	<string>UIInterfaceOrientationPortrait</string>
-    	<string>UIInterfaceOrientationPortraitUpsideDown</string>
-    	<string>UIInterfaceOrientationLandscapeLeft</string>
-    	<string>UIInterfaceOrientationLandscapeRight</string>
-    </array>
-
-    <key>GADApplicationIdentifier</key>
-    <string>ca-app-pub-9371341402256787~1496924814</string>
-
-    </dict>
-
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>GADApplicationIdentifier</key>
+	<string>ca-app-pub-9371341402256787~1496924814</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.361040721967-kqu8k894kff5hkmoc6dl8jufoh5eco7n</string>
+			</array>
+		</dict>
+	</array>
+</dict>
 </plist>
