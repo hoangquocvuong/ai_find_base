@@ -30,7 +30,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
 
   Future<void>? _googleSetup;
   bool _signingIn = false;
-  bool _failed = false;
+  bool _starting = false;
 
   bool _isHome(Uri? uri) =>
       uri != null && uri.originOrNull == _home.origin &&
@@ -47,7 +47,8 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   Timer? _timer;
   int _generation = 0;
   bool _foreground = true, _configured = false, _loading = false;
-  bool _retried = false, _recovering = true;
+  int _attempt = 0;
+  bool _retryDue = false;
   int _storeCalls = 0;
   bool _uncertain = false;
   bool _openingSource = false;
@@ -59,11 +60,20 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     _foreground = state == AppLifecycleState.resumed;
     _timer?.cancel();
     _generation++;
-    if (!_foreground || !_configured) return;
-    _retried = false;
+    if (!_foreground) return;
+    _retryDue = true;
+    if (_attempt != 0) setState(() => _attempt = 0);
     _uncertain = false;
-    if (_failed) setState(() { _failed = false; _recovering = true; });
-    _schedule(_loading ? 12 : 1);
+    _schedule(_loading ? 12 : 0);
+  }
+
+  void _retryLater() {
+    if (!mounted || !_foreground) return;
+    const delays = [2, 4, 8, 16, 30];
+    _retryDue = true;
+    if (_attempt == 0) setState(() => _attempt = 1);
+    _schedule(delays[_attempt - 1]);
+    if (_attempt < delays.length) _attempt++;
   }
 
   void _schedule(int seconds) {
@@ -79,14 +89,18 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
       _schedule(3);
       return;
     }
+    if (!_configured) {
+      if (!_starting) await _start();
+      return;
+    }
     bool alive = false;
     bool missing = false;
     try {
       final result = await _web.runJavaScriptReturningResult(
-        "location.origin === 'https://search.basecoc.net' && location.pathname === '/' && document.getElementById('search') ? 1 : 0"
+        "location.origin === 'https://search.basecoc.net' && location.pathname === '/' && document.getElementById('search') ? 'ready' : 'missing'"
       ).timeout(const Duration(seconds: 3));
-      alive = result.toString() == '1';
-      missing = result.toString() == '0';
+      alive = result == 'ready';
+      missing = result == 'missing';
     } catch (_) {}
     if (!mounted || generation != _generation || !_foreground) return;
     if (_busy) { _schedule(3); return; }
@@ -94,37 +108,42 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     if (alive) {
       _uncertain = false;
       unawaited(_installSources());
-      _retried = false;
-      if (_failed || _recovering) setState(() { _failed = false; _recovering = false; });
+      _retryDue = false;
+      if (_attempt != 0) setState(() => _attempt = 0);
       return;
     }
-    if (!_retried) {
-      if (!missing && !_uncertain) {
-        _uncertain = true;
-        _schedule(2);
-        return;
-      }
-      _retried = true;
-      await _reloadHome();
+    // A suspended WKWebView can take a moment to respond.
+    if (!missing && !_uncertain) {
+      _uncertain = true;
+      _schedule(2);
       return;
     }
-    setState(() { _failed = true; _recovering = false; });
+    if (!_retryDue) {
+      _retryLater();
+      return;
+    }
+    await _reloadHome();
   }
 
   Future<void> _reloadHome() async {
     if (!mounted || !_foreground) return;
-    setState(() { _failed = false; _recovering = true; _loading = true; });
+    if (_busy) { _schedule(3); return; }
+    _retryDue = false;
+    _loading = true;
     _schedule(18);
     try {
       await _web.loadRequest(_home);
     } catch (_) {
       _loading = false;
-      _schedule(1);
+      _retryLater();
     }
   }
 
   Future<void> _start() async {
+    if (_starting || !mounted) return;
+    _starting = true;
     try {
+      await _web.setBackgroundColor(const Color(0xff101f28));
       await _web.setJavaScriptMode(JavaScriptMode.unrestricted);
       await _web.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 BasecocIOS/1');
       if (!_channelReady) {
@@ -177,13 +196,15 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
           if (!mounted || error.errorCode == -999 ||
               (error.isForMainFrame == false && error.errorType != WebResourceErrorType.webContentProcessTerminated)) return;
           _loading = false;
-          _schedule(1);
+          _retryLater();
         },
       ));
       _configured = true;
       await _reloadHome();
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      _retryLater();
+    } finally {
+      _starting = false;
     }
   }
 
@@ -412,7 +433,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   Widget build(BuildContext context) {
     final banner = _banner;
     return Scaffold(
-      bottomNavigationBar: _failed || banner == null
+      bottomNavigationBar: banner == null
           ? null
           : ColoredBox(
               color: Colors.white,
@@ -431,31 +452,12 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
       body: SafeArea(
         child: Stack(fit: StackFit.expand, children: [
           WebViewWidget(controller: _web),
-          if (_recovering || _failed)
-            ColoredBox(color: const Color(0xff101f28), child: Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text('AI Base Finder', style: TextStyle(color: Color(0xfff2cb80), fontSize: 22)),
-                const SizedBox(height: 20),
-                if (_failed)
-                  const Text('Unable to connect. Check your internet connection.',
-                      textAlign: TextAlign.center),
-                if (_failed)
-                  ElevatedButton(
-                    onPressed: () {
-                      setState(() { _failed = false; _recovering = true; });
-                      _retried = false;
-                      _uncertain = false;
-                      if (_configured) { _reloadHome(); } else { _start(); }
-                    },
-                    child: const Text('Try again'),
-                  )
-                else ...[
-                  const CircularProgressIndicator(color: Color(0xfff2cb80)),
-                  const SizedBox(height: 14),
-                  const Text('Connecting…', style: TextStyle(color: Colors.white)),
-                ],
-              ]),
-            )),
+          if (_attempt > 0)
+            const Positioned(top: 0, left: 0, right: 0,
+              child: IgnorePointer(child: LinearProgressIndicator(
+                minHeight: 2, color: Color(0xfff2cb80),
+              )),
+            ),
         ]),
       ),
     );
