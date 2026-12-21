@@ -13,10 +13,37 @@ workflows:
           set -e
           flutter --version
           flutter pub get
+          flutter test test/source_v11_test.dart
       - name: Build iOS release without signing
         script: |
           set -e
           flutter build ios --release --no-codesign
     artifacts:
       - build/ios/iphoneos/*.app
+      - /tmp/xcodebuild_logs/*.log
+
+  ios-v11-ipa:
+    name: AI Find Base iOS V11 - Signed IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - basecoc_ios_v11
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.cocbase.aifindbase
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Apply existing signing profiles
+        script: |
+          set -e
+          xcode-project use-profiles
+      - name: Test and build IPA
+        script: |
+          export IOS_EXPORT_PLIST="$HOME/export_options.plist"
+          bash BUILD_IOS_V11.sh
+    artifacts:
+      - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
