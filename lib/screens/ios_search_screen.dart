@@ -48,7 +48,21 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     WidgetsBinding.instance.addObserver(this);
     _web = WebViewController();
     unawaited(_start());
-    unawaited(_loadBanner());
+  }
+
+  int _bannerWidth = 0;
+  Orientation? _bannerOrientation;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.of(context);
+    final width = (media.size.width - media.viewPadding.horizontal).floor();
+    if (_bannerWidth == width && _bannerOrientation == media.orientation) return;
+    _bannerWidth = width;
+    _bannerOrientation = media.orientation;
+    _clearBanner();
+    if (width > 0) unawaited(_loadBanner());
   }
 
   Timer? _timer;
@@ -350,7 +364,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   }
 
   Future<void> _loadBanner() async {
-    if (!_foreground || (_adRetry?.isActive ?? false)) return;
+    if (!mounted || _bannerWidth <= 0 || !_foreground || (_adRetry?.isActive ?? false)) return;
     if (_bannerUnit.isEmpty || _bannerLoading || _banner != null || !mounted) return;
     _bannerLoading = true;
     final epoch = ++_adEpoch;
@@ -361,9 +375,22 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
         _bannerLoading = false;
         return;
       }
+      final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+        _bannerWidth,
+      );
+      if (!mounted || epoch != _adEpoch) return;
+      if (!_foreground) {
+        _bannerLoading = false;
+        return;
+      }
+      if (size == null || size.width <= 0 || size.height <= 0 ||
+          size.width > _bannerWidth) {
+        _adFailed(epoch);
+        return;
+      }
       final ad = BannerAd(
         adUnitId: _bannerUnit,
-        size: AdSize.banner,
+        size: size,
         request: const AdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
@@ -492,17 +519,14 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
       backgroundColor: const Color(0xff101f28),
       bottomNavigationBar: banner == null
           ? null
-          : ColoredBox(
-              color: const Color(0xff101f28),
-              child: SafeArea(
-                top: false,
-                child: Center(
-                  heightFactor: 1,
-                  child: SizedBox(
-                    width: banner.size.width.toDouble(),
-                    height: banner.size.height.toDouble(),
-                    child: AdWidget(key: ObjectKey(banner), ad: banner),
-                  ),
+          : SafeArea(
+              top: false,
+              child: Center(
+                heightFactor: 1,
+                child: SizedBox(
+                  width: banner.size.width.toDouble(),
+                  height: banner.size.height.toDouble(),
+                  child: AdWidget(key: ObjectKey(banner), ad: banner),
                 ),
               ),
             ),
