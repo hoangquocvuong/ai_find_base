@@ -26,6 +26,12 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   static const _bannerUnit = String.fromEnvironment('BASECOC_IOS_BANNER_AD_UNIT');
   BannerAd? _banner;
   bool _bannerLoading = false;
+  BannerAd? _pending;
+  Timer? _adRetry;
+  DateTime? _pausedAt;
+  int _adEpoch = 0;
+  bool _terminated = false;
+  bool _fastProbe = false;
 
 
   Future<void>? _googleSetup;
@@ -41,7 +47,8 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _web = WebViewController();
-    _start();
+    unawaited(_start());
+    unawaited(_loadBanner());
   }
 
   Timer? _timer;
@@ -60,11 +67,21 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     _foreground = state == AppLifecycleState.resumed;
     _timer?.cancel();
     _generation++;
-    if (!_foreground) return;
+    if (!_foreground) {
+      if (state == AppLifecycleState.paused) _pausedAt ??= DateTime.now();
+      return;
+    }
+    final paused = _pausedAt;
+    _pausedAt = null;
+    if (paused != null && DateTime.now().difference(paused).inMinutes >= 60) {
+      _clearBanner();
+    }
+    unawaited(_loadBanner());
+    _fastProbe = true;
     _retryDue = true;
     if (_attempt != 0) setState(() => _attempt = 0);
     _uncertain = false;
-    _schedule(_loading ? 12 : 0);
+    _schedule(_loading && !_terminated ? 2 : 0);
   }
 
   void _retryLater() {
@@ -76,34 +93,40 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     if (_attempt < delays.length) _attempt++;
   }
 
-  void _schedule(int seconds) {
+  void _schedule(int seconds, {int ms = 0}) {
     if (!mounted || !_foreground) return;
     _timer?.cancel();
     final generation = ++_generation;
-    _timer = Timer(Duration(seconds: seconds), () => _probe(generation));
+    _timer = Timer(Duration(seconds: seconds, milliseconds: ms), () => _probe(generation));
   }
 
   Future<void> _probe(int generation) async {
     if (!mounted || generation != _generation || !_foreground) return;
     if (_busy) {
-      _schedule(3);
+      _schedule(0, ms: 350);
       return;
     }
     if (!_configured) {
       if (!_starting) await _start();
       return;
     }
+    if (_terminated) {
+      await _reloadHome();
+      return;
+    }
+    final fast = _fastProbe;
+    _fastProbe = false;
     bool alive = false;
     bool missing = false;
     try {
       final result = await _web.runJavaScriptReturningResult(
         "location.origin === 'https://search.basecoc.net' && location.pathname === '/' && document.getElementById('search') ? 'ready' : 'missing'"
-      ).timeout(const Duration(seconds: 3));
+      ).timeout(Duration(milliseconds: fast ? 550 : 3000));
       alive = result == 'ready';
       missing = result == 'missing';
     } catch (_) {}
     if (!mounted || generation != _generation || !_foreground) return;
-    if (_busy) { _schedule(3); return; }
+    if (_busy) { _schedule(0, ms: 350); return; }
     _loading = false;
     if (alive) {
       _uncertain = false;
@@ -115,7 +138,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     // A suspended WKWebView can take a moment to respond.
     if (!missing && !_uncertain) {
       _uncertain = true;
-      _schedule(2);
+      _schedule(0, ms: fast ? 150 : 2000);
       return;
     }
     if (!_retryDue) {
@@ -127,7 +150,9 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
 
   Future<void> _reloadHome() async {
     if (!mounted || !_foreground) return;
-    if (_busy) { _schedule(3); return; }
+    if (_busy) { _schedule(0, ms: 350); return; }
+    _terminated = false;
+    _fastProbe = false;
     _retryDue = false;
     _loading = true;
     _schedule(18);
@@ -164,7 +189,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
         onNavigationRequest: (request) async {
           final uri = Uri.tryParse(request.url);
           if (_isHome(uri)) return NavigationDecision.navigate;
-          if (request.isMainFrame && uri != null && isPostLink(uri)) {
+          if (request.isMainFrame && uri != null && isSourceLink(uri)) {
             unawaited(_openPost(uri));
             return NavigationDecision.prevent;
           }
@@ -190,12 +215,21 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
           _loading = false;
           _schedule(0);
           unawaited(_installSources());
-          _loadBanner();
+
         },
         onWebResourceError: (error) {
           if (!mounted || error.errorCode == -999 ||
               (error.isForMainFrame == false && error.errorType != WebResourceErrorType.webContentProcessTerminated)) return;
+          final wasLoading = _loading;
           _loading = false;
+          if (error.errorType == WebResourceErrorType.webContentProcessTerminated) {
+            _terminated = true;
+            if (_attempt == 0 && !wasLoading) {
+              _retryDue = true;
+              _schedule(0);
+              return;
+            }
+          }
           _retryLater();
         },
       ));
@@ -209,28 +243,29 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   }
 
   // V543 cancels the default action for Open Source. Only intercept a
-  // trusted tap on a Facebook post. Preserve the Worker's other handlers.
+  // trusted tap on a supported source. Preserve the Worker's other handlers.
   Future<void> _installSources() async {
     if (!mounted) return;
     try {
-      await _web.runJavaScript(r'''
+      await _web.runJavaScript('''
         (() => {
           if (location.origin !== 'https://search.basecoc.net' ||
-              location.pathname !== '/' || window.__source11) return;
+              location.pathname !== '/' || window.__source13) return;
           document.addEventListener('click', e => {
             if (!e.isTrusted || e.defaultPrevented) return;
             const a = e.target.closest?.('a[href]');
-            if (!a || !a.onclick || a.target !== '_blank') return;
+            if (!a || !(a.hasAttribute('data-source538') ||
+                (a.target === '_blank' && a.onclick &&
+                 (a.closest('#result') || /^Open source/i.test(a.textContent.trim()))))) return;
             let u;
             try { u = new URL(a.href); } catch (_) { return; }
             if (u.protocol !== 'https:' || u.username || u.password || u.port ||
-                !['facebook.com','www.facebook.com','m.facebook.com'].includes(u.hostname) ||
-                !/^[/][a-z0-9._-]+[/]posts[/][^/]+/i.test(u.pathname)) return;
+                !new RegExp(${jsonEncode(_sourcePattern)}, 'i').test(u.hostname + u.pathname + u.search)) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             location.assign(u.href);
           }, true);
-          window.__source11 = true;
+          window.__source13 = true;
         })();
       ''');
     } catch (_) {
@@ -295,37 +330,55 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     ''');
   }
 
+  void _clearBanner() {
+    _adEpoch++;
+    _adRetry?.cancel();
+    _pending?.dispose();
+    _pending = null;
+    _bannerLoading = false;
+    final old = _banner;
+    if (old != null) {
+      setState(() => _banner = null);
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  void _adFailed(int epoch) {
+    if (!mounted || epoch != _adEpoch) return;
+    _clearBanner();
+    _adRetry = Timer(const Duration(seconds: 60), _loadBanner);
+  }
+
   Future<void> _loadBanner() async {
+    if (!_foreground || (_adRetry?.isActive ?? false)) return;
     if (_bannerUnit.isEmpty || _bannerLoading || _banner != null || !mounted) return;
     _bannerLoading = true;
-    BannerAd? pending;
+    final epoch = ++_adEpoch;
     try {
       await MobileAds.instance.initialize();
-      if (!mounted) return;
+      if (!mounted || epoch != _adEpoch) return;
+      if (!_foreground) {
+        _bannerLoading = false;
+        return;
+      }
       final ad = BannerAd(
         adUnitId: _bannerUnit,
         size: AdSize.banner,
         request: const AdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
+            if (!mounted || epoch != _adEpoch || ad != _pending) return;
             _bannerLoading = false;
-            if (!mounted) {
-              ad.dispose();
-              return;
-            }
+            _pending = null;
             setState(() => _banner = ad as BannerAd);
           },
-          onAdFailedToLoad: (ad, _) {
-            _bannerLoading = false;
-            ad.dispose();
-          },
+          onAdFailedToLoad: (_, error) => _adFailed(epoch),
         ),
       );
-      pending = ad;
+      _pending = ad;
       await ad.load();
     } catch (_) {
-      _bannerLoading = false;
-      pending?.dispose();
+      _adFailed(epoch);
     }
   }
 
@@ -334,6 +387,9 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _generation++;
+    _adEpoch++;
+    _adRetry?.cancel();
+    _pending?.dispose();
     _banner?.dispose();
     super.dispose();
   }
@@ -433,10 +489,11 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
   Widget build(BuildContext context) {
     final banner = _banner;
     return Scaffold(
+      backgroundColor: const Color(0xff101f28),
       bottomNavigationBar: banner == null
           ? null
           : ColoredBox(
-              color: Colors.white,
+              color: const Color(0xff101f28),
               child: SafeArea(
                 top: false,
                 child: Center(
@@ -444,7 +501,7 @@ class _IosSearchScreenState extends State<IosSearchScreen> with WidgetsBindingOb
                   child: SizedBox(
                     width: banner.size.width.toDouble(),
                     height: banner.size.height.toDouble(),
-                    child: AdWidget(ad: banner),
+                    child: AdWidget(key: ObjectKey(banner), ad: banner),
                   ),
                 ),
               ),
@@ -468,6 +525,22 @@ bool isPostLink(Uri uri) =>
     uri.scheme == 'https' && uri.port == 443 && uri.userInfo.isEmpty &&
     const {'facebook.com', 'www.facebook.com', 'm.facebook.com'}.contains(uri.host) &&
     RegExp(r'^/[a-z0-9._-]+/posts/[^/]+', caseSensitive: false).hasMatch(uri.path);
+
+// Share the exact same host and path rules with the WebView tap handler.
+const _sourcePattern =
+    r'^(?:(?:www[.])?clash-bases[.]com/base/[a-z0-9_-]+'
+    r'|(?:(?:www|m)[.])?facebook[.]com/[a-z0-9._-]+/posts/[^/]+'
+    r'|(?:(?:www|old|m)[.])?reddit[.]com/(?:r/[a-z0-9_]+/)?comments/[a-z0-9]+'
+    r'|(?:i|preview)[.]redd[.]it/[a-z0-9_.-]+|redd[.]it/[a-z0-9]+'
+    r'|(?:(?:www|m)[.])?youtube[.]com/(?:watch[?]v=|shorts/|live/)[a-z0-9_-]+'
+    r'|youtu[.]be/[a-z0-9_-]+|(?:www[.])?instagram[.]com/(?:p|reel)/[a-z0-9_-]+'
+    r'|(?:[a-z]+[.])?pinterest[.]com/pin/[a-z0-9_-]+)';
+
+bool isSourceLink(Uri uri) =>
+    uri.scheme == 'https' && uri.port == 443 && uri.userInfo.isEmpty &&
+    RegExp(_sourcePattern, caseSensitive: false).hasMatch(
+      uri.host + uri.path + (uri.hasQuery ? '?${uri.query}' : ''),
+    );
 
 extension on Uri {
   String? get originOrNull => scheme == 'https' && hasAuthority ? origin : null;

@@ -18,4 +18,26 @@ void main() {
       expect(isPostLink(Uri.parse(url)), isFalse);
     }
   });
+  test('Supported external sources and blocked URLs', () {
+    for (final url in [
+      'https://clash-bases.com/base/th18-trophy-base-282e5d7d82b9c45e',
+      'https://www.reddit.com/r/COC/comments/1vcisw7/title/',
+      'https://www.youtube.com/watch?v=abcdefghijk',
+      'https://www.instagram.com/p/x123/',
+      'https://pinterest.com/pin/123/',
+      'https://www.facebook.com/page/posts/123/',
+    ]) {
+      expect(isSourceLink(Uri.parse(url)), isTrue, reason: url);
+    }
+    for (final url in [
+      'https://clash-bases.com.evil.example/base/test',
+      'https://name@clash-bases.com/base/test',
+      'http://clash-bases.com/base/test',
+      'https://reddit.com:444/comments/abc',
+      'https://www.facebook.com/l.php?u=https://example.com',
+      'https://link.clashofclans.com/en/?action=OpenLayout',
+    ]) {
+      expect(isSourceLink(Uri.parse(url)), isFalse, reason: url);
+    }
+  });
 }

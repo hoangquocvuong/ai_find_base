@@ -2,7 +2,7 @@ name: ai_find_base
 description: "AI Find Base"
 publish_to: 'none'
 
-version: 6.0.2+12
+version: 6.0.2+13
 
 environment:
   sdk: ^3.11.5
